@@ -3,6 +3,9 @@ name = "fbi-sender"
 version = "0.1.0"
 edition = "2021"
 description = "Send games to FBI Remote Install on a Nintendo 3DS"
+license = "MIT"
+authors = ["NuclleaR"]
+repository = "https://github.com/NuclleaR/fbi-sender"
 
 [dependencies]
 dirs = "7.0.0"

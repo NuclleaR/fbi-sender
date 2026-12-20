@@ -67,3 +67,7 @@ The 3DS IP, port, folder and HTTP port are saved in
 
 The computer and the 3DS must be on the same network, and the firewall must
 allow incoming connections on the HTTP port.
+
+## License
+
+[MIT](LICENSE) © NuclleaR
