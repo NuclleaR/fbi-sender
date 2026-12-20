@@ -19,7 +19,7 @@ run:
 test:
     mise exec -- cargo test
 
-# Build and add "FBI Sender" to the KDE menu (binary, icon, .desktop in ~/.local)
+# Build and add "FBI Sender" to the application menu (binary, icon, .desktop in ~/.local)
 install: build
     install -Dm755 target/release/fbi-sender "{{bin_dir}}/fbi-sender"
     install -Dm644 assets/fbi-sender.svg "{{icon_dir}}/fbi-sender.svg"
@@ -34,4 +34,5 @@ uninstall:
     just _refresh-menu
 
 _refresh-menu:
+    -command -v update-desktop-database >/dev/null && update-desktop-database "{{apps_dir}}" 2>/dev/null
     -command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 --noincremental 2>/dev/null

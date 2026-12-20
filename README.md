@@ -12,7 +12,12 @@ curl -fsSL https://github.com/NuclleaR/fbi-sender/releases/latest/download/insta
 ```
 
 This puts the latest release in `~/.local/bin/fbi-sender` and adds
-"FBI Sender" to the KDE menu.
+"FBI Sender" to the application menu (KDE, GNOME and other XDG desktops).
+To remove it:
+
+```sh
+curl -fsSL https://github.com/NuclleaR/fbi-sender/releases/latest/download/install.sh | bash -s -- -rm
+```
 
 ## Releasing
 
@@ -38,12 +43,13 @@ with `fbi-sender-linux-x86_64`, `fbi-sender.svg` and `install.sh`.
 | `just build`     | Release build to `target/release/fbi-sender`             |
 | `just run`       | Run a debug build                                        |
 | `just test`      | Run the tests                                            |
-| `just install`   | Build, then add the app to the KDE menu (`~/.local/…`)   |
+| `just install`   | Build, then add the app to the application menu (`~/.local/…`) |
 | `just uninstall` | Remove the binary, icon and menu entry                   |
 
 `just install` copies the binary to `~/.local/bin/fbi-sender`, the icon to
 `~/.local/share/icons/hicolor/scalable/apps/`, the menu entry to
-`~/.local/share/applications/fbi-sender.desktop`, and refreshes the KDE menu.
+`~/.local/share/applications/fbi-sender.desktop`, and refreshes the menu
+(`update-desktop-database`, and `kbuildsycoca6` on KDE).
 
 ## Usage
 
