@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a9cf0"/>
+      <stop offset="1" stop-color="#2463b8"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f2733"/>
+      <stop offset="1" stop-color="#0f141b"/>
+    </linearGradient>
+    <linearGradient id="arrow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7ef0a0"/>
+      <stop offset="1" stop-color="#3cc46b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- top half -->
+  <rect x="16" y="8" width="96" height="58" rx="12" fill="url(#shell)"/>
+  <rect x="28" y="16" width="72" height="42" rx="4" fill="url(#screen)"/>
+
+  <!-- hinge -->
+  <rect x="20" y="64" width="88" height="6" rx="3" fill="#1c4f95"/>
+
+  <!-- bottom half -->
+  <rect x="16" y="68" width="96" height="52" rx="12" fill="url(#shell)"/>
+  <rect x="38" y="76" width="52" height="34" rx="3" fill="url(#screen)"/>
+  <circle cx="27" cy="86" r="5" fill="#cfe3fb"/>
+  <circle cx="101" cy="82" r="3" fill="#cfe3fb"/>
+  <circle cx="101" cy="94" r="3" fill="#cfe3fb"/>
+  <circle cx="95" cy="88" r="3" fill="#cfe3fb"/>
+  <circle cx="107" cy="88" r="3" fill="#cfe3fb"/>
+
+  <!-- download arrow on the top screen -->
+  <path d="M64 21 v22 M53 33 l11 11 l11 -11" stroke="url(#arrow)" stroke-width="7"
+        fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="49" y="49" width="30" height="5" rx="2.5" fill="#3cc46b"/>
+
+  <!-- progress bar on the bottom screen -->
+  <rect x="44" y="90" width="40" height="7" rx="3.5" fill="#2b3746"/>
+  <rect x="44" y="90" width="26" height="7" rx="3.5" fill="#4a9cf0"/>
+</svg>

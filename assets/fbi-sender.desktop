@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=FBI Sender
+Comment=Send games to FBI on a Nintendo 3DS
+Exec=@BIN@
+Icon=fbi-sender
+Terminal=false
+Categories=Game;Utility;
+StartupWMClass=fbi-sender

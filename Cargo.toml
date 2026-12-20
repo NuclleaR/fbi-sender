@@ -1,0 +1,17 @@
+[package]
+name = "fbi-sender"
+version = "0.1.0"
+edition = "2021"
+description = "Send games to FBI Remote Install on a Nintendo 3DS"
+
+[dependencies]
+dirs = "7.0.0"
+eframe = "0.38.1"
+egui_extras = "0.38.1"
+rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[profile.release]
+strip = true
+lto = true
