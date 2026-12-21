@@ -487,7 +487,7 @@ impl App {
                 }
                 update::State::UpToDate => {
                     ui.colored_label(OK, "Up to date");
-                    if ui.small_button("Check again").clicked() {
+                    if ui.button("Check again").clicked() {
                         self.updater.check(repaint);
                     }
                 }
@@ -519,7 +519,7 @@ impl App {
                 }
                 update::State::Failed(e) => {
                     ui.add(egui::Label::new(RichText::new(e).color(ERR)).wrap());
-                    if ui.small_button("Retry").clicked() {
+                    if ui.button("Retry").clicked() {
                         self.updater.check(repaint);
                     }
                 }
