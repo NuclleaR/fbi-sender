@@ -61,8 +61,26 @@ with `fbi-sender-linux-x86_64`, `fbi-sender.svg` and `install.sh`.
 4. Each file shows a progress bar. FBI installs while it downloads, so the bar
    tracks the install.
 
-Settings (⚙): the HTTP port this computer serves the files on (default `8080`).
-The 3DS IP, port, folder and HTTP port are saved in
+### DS games
+
+FBI cannot install DS games, so FBI Sender uploads them to the SD card instead,
+where [TWiLight Menu++](https://github.com/DS-Homebrew/TWiLightMenu) runs them.
+
+1. On the 3DS start **ftpd**. It shows its IP and port (default `5000`).
+2. In FBI Sender switch to **DS (FTP)**, type the IP and port, and choose the
+   folder with your `.nds` / `.dsi` files.
+3. Select games and press **Send**. They go to `/roms/nds/` on the SD card.
+   If a file is already there, the app asks: Overwrite / Skip / Overwrite all /
+   Skip all.
+
+### Settings
+
+Settings (⚙):
+
+- **HTTP port** — 3DS mode: the port this computer serves the files on (default `8080`).
+- **SD folder** — DS mode: where DS games go on the SD card (default `/roms/nds/`).
+
+The mode, 3DS IP, ports, folders and settings are saved in
 `~/.config/fbi-sender/config.json`.
 
 The computer and the 3DS must be on the same network, and the firewall must

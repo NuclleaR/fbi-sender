@@ -16,12 +16,15 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Bytes sent so far, per file (same index as the `files` given to `start`).
 pub struct Progress {
     pub sent: Vec<AtomicU64>,
+    /// Files the user chose not to send (DS mode, already on the SD card).
+    pub skipped: Vec<AtomicBool>,
 }
 
 impl Progress {
     pub fn new(n: usize) -> Self {
         Progress {
             sent: (0..n).map(|_| AtomicU64::new(0)).collect(),
+            skipped: (0..n).map(|_| AtomicBool::new(false)).collect(),
         }
     }
 }

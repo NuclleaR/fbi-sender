@@ -1,79 +1,55 @@
 //! One send to the 3DS: serve the files, hand FBI the URL list, wait for its reply.
 
-use crate::scan::GameFile;
-use crate::server::{Progress, Server};
+use crate::job::{Job, Phase};
+use crate::server::Server;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-const TICK: Duration = Duration::from_millis(100);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub const TICK: Duration = Duration::from_millis(100);
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Phase {
-    Starting,
-    Connecting,
-    Sending,
-    Done,
-    Failed(String),
-    Cancelled,
+/// Starts an FBI Remote Install send. `host_ip: None` detects the LAN address.
+/// `on_change` is called whenever the phase or progress may have changed.
+pub fn start(
+    target: SocketAddr,
+    http_port: u16,
+    files: Vec<crate::scan::GameFile>,
+    host_ip: Option<Ipv4Addr>,
+    on_change: impl Fn() + Send + 'static,
+) -> Job {
+    let job = Job::new(files);
+    let worker = Worker {
+        target,
+        http_port,
+        host_ip,
+        job: job.clone(),
+        on_change: Box::new(on_change),
+    };
+    thread::spawn(move || {
+        let end = worker.run().unwrap_or_else(Phase::Failed);
+        worker.set(end);
+    });
+    job
 }
 
-impl Phase {
-    pub fn is_finished(&self) -> bool {
-        matches!(self, Phase::Done | Phase::Failed(_) | Phase::Cancelled)
-    }
-}
-
-pub struct Transfer {
-    pub files: Vec<GameFile>,
-    pub progress: Arc<Progress>,
-    pub phase: Arc<Mutex<Phase>>,
-    cancel: Arc<AtomicBool>,
-}
-
-impl Transfer {
-    /// Starts the worker thread. `host_ip: None` detects the LAN address.
-    /// `on_change` is called whenever the phase or progress may have changed.
-    pub fn start(
-        target: SocketAddr,
-        http_port: u16,
-        files: Vec<GameFile>,
-        host_ip: Option<Ipv4Addr>,
-        on_change: impl Fn() + Send + 'static,
-    ) -> Transfer {
-        let t = Transfer {
-            progress: Arc::new(Progress::new(files.len())),
-            phase: Arc::new(Mutex::new(Phase::Starting)),
-            cancel: Arc::new(AtomicBool::new(false)),
-            files,
-        };
-        let worker = Worker {
-            target,
-            http_port,
-            files: t.files.clone(),
-            host_ip,
-            progress: t.progress.clone(),
-            phase: t.phase.clone(),
-            cancel: t.cancel.clone(),
-            on_change: Box::new(on_change),
-        };
-        thread::spawn(move || {
-            let end = worker.run().unwrap_or_else(Phase::Failed);
-            worker.set(end);
-        });
-        t
-    }
-
-    pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::SeqCst);
-    }
-
-    pub fn phase(&self) -> Phase {
-        self.phase.lock().unwrap().clone()
+/// Connects on a helper thread so Cancel works while the OS is still trying.
+/// `Ok(None)` means cancelled.
+pub fn connect_cancellable(job: &Job, target: SocketAddr, what: &str) -> Result<Option<TcpStream>, String> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(TcpStream::connect_timeout(&target, CONNECT_TIMEOUT));
+    });
+    loop {
+        match rx.recv_timeout(TICK) {
+            Ok(Ok(s)) => return Ok(Some(s)),
+            Ok(Err(e)) => return Err(format!("Cannot connect to {what} at {target}: {e}")),
+            Err(mpsc::RecvTimeoutError::Timeout) if job.is_cancelled() => return Ok(None),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err("Connect thread died".into()),
+        }
     }
 }
 
@@ -91,22 +67,19 @@ pub fn detect_host_ip(toward: Ipv4Addr) -> io::Result<Ipv4Addr> {
 struct Worker {
     target: SocketAddr,
     http_port: u16,
-    files: Vec<GameFile>,
     host_ip: Option<Ipv4Addr>,
-    progress: Arc<Progress>,
-    phase: Arc<Mutex<Phase>>,
-    cancel: Arc<AtomicBool>,
+    job: Job,
     on_change: Box<dyn Fn() + Send>,
 }
 
 impl Worker {
     fn set(&self, p: Phase) {
-        *self.phase.lock().unwrap() = p;
+        self.job.set_phase(p);
         (self.on_change)();
     }
 
     fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::SeqCst)
+        self.job.is_cancelled()
     }
 
     /// Returns the final phase; the HTTP server is stopped when this returns.
@@ -119,14 +92,14 @@ impl Worker {
             Some(ip) => ip,
             None => detect_host_ip(toward).map_err(|e| format!("Cannot detect this computer's IP: {e}"))?,
         };
-        let server = Server::start(self.http_port, self.files.clone(), self.progress.clone())
+        let server = Server::start(self.http_port, self.job.files.clone(), self.job.progress.clone())
             .map_err(|e| format!("Cannot open HTTP port {}: {e}", self.http_port))?;
 
         self.set(Phase::Connecting);
-        let Some(mut sock) = self.connect()? else {
+        let Some(mut sock) = connect_cancellable(&self.job, self.target, "the 3DS")? else {
             return Ok(Phase::Cancelled);
         };
-        let names: Vec<String> = self.files.iter().map(|f| f.name.clone()).collect();
+        let names: Vec<String> = self.job.files.iter().map(|f| f.name.clone()).collect();
         let payload = crate::payload::build(host, server.port(), &names);
         sock.write_all(&payload)
             .map_err(|e| format!("Cannot send the list to the 3DS: {e}"))?;
@@ -148,55 +121,14 @@ impl Worker {
             }
         }
     }
-
-    /// Connects on a helper thread so Cancel works while the OS is still trying.
-    /// `Ok(None)` means cancelled.
-    fn connect(&self) -> Result<Option<TcpStream>, String> {
-        let (tx, rx) = mpsc::channel();
-        let target = self.target;
-        thread::spawn(move || {
-            let _ = tx.send(TcpStream::connect_timeout(&target, CONNECT_TIMEOUT));
-        });
-        loop {
-            match rx.recv_timeout(TICK) {
-                Ok(Ok(s)) => return Ok(Some(s)),
-                Ok(Err(e)) => return Err(format!("Cannot connect to the 3DS at {}: {e}", self.target)),
-                Err(mpsc::RecvTimeoutError::Timeout) if self.cancelled() => return Ok(None),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Err("Connect thread died".into()),
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::temp_dir;
+    use crate::job::test_util::{game, wait_finished};
     use std::net::TcpListener;
-    use std::time::Instant;
-
-    fn game(name: &str, content: &[u8]) -> GameFile {
-        let path = temp_dir("transfer").join(name);
-        std::fs::write(&path, content).unwrap();
-        GameFile {
-            name: name.into(),
-            path,
-            size: content.len() as u64,
-        }
-    }
-
-    fn wait_finished(t: &Transfer, limit: Duration) -> Phase {
-        let start = Instant::now();
-        while start.elapsed() < limit {
-            let p = t.phase();
-            if p.is_finished() {
-                return p;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        t.phase()
-    }
+    use std::sync::atomic::Ordering;
 
     fn http_get(url: &str) -> Vec<u8> {
         let rest = url.strip_prefix("http://").unwrap();
@@ -233,7 +165,7 @@ mod tests {
             urls
         });
 
-        let t = Transfer::start(target, 0, files, Some(Ipv4Addr::LOCALHOST), || {});
+        let t = start(target, 0, files, Some(Ipv4Addr::LOCALHOST), || {});
         assert_eq!(wait_finished(&t, Duration::from_secs(5)), Phase::Done);
         let urls = three_ds.join().unwrap();
         assert_eq!(urls.len(), 2);
@@ -248,7 +180,7 @@ mod tests {
         let closed = TcpListener::bind("127.0.0.1:0").unwrap();
         let target = closed.local_addr().unwrap();
         drop(closed);
-        let t = Transfer::start(target, 0, vec![game("a.cia", b"x")], Some(Ipv4Addr::LOCALHOST), || {});
+        let t = start(target, 0, vec![game("a.cia", b"x")], Some(Ipv4Addr::LOCALHOST), || {});
         assert!(matches!(wait_finished(&t, Duration::from_secs(5)), Phase::Failed(_)));
     }
 
@@ -261,7 +193,7 @@ mod tests {
             thread::sleep(Duration::from_millis(200));
             drop(s);
         });
-        let t = Transfer::start(target, 0, vec![game("a.cia", b"x")], Some(Ipv4Addr::LOCALHOST), || {});
+        let t = start(target, 0, vec![game("a.cia", b"x")], Some(Ipv4Addr::LOCALHOST), || {});
         assert!(matches!(wait_finished(&t, Duration::from_secs(5)), Phase::Failed(_)));
     }
 
@@ -274,7 +206,7 @@ mod tests {
             thread::sleep(Duration::from_secs(3));
             drop(s);
         });
-        let t = Transfer::start(target, 0, vec![game("a.cia", b"x")], Some(Ipv4Addr::LOCALHOST), || {});
+        let t = start(target, 0, vec![game("a.cia", b"x")], Some(Ipv4Addr::LOCALHOST), || {});
         thread::sleep(Duration::from_millis(300));
         t.cancel();
         assert_eq!(wait_finished(&t, Duration::from_secs(1)), Phase::Cancelled);
@@ -287,7 +219,7 @@ mod tests {
         let port = taken.local_addr().unwrap().port();
         let fake = TcpListener::bind("127.0.0.1:0").unwrap();
         let target = fake.local_addr().unwrap();
-        let t = Transfer::start(target, port, vec![game("a.cia", b"x")], Some(Ipv4Addr::LOCALHOST), || {});
+        let t = start(target, port, vec![game("a.cia", b"x")], Some(Ipv4Addr::LOCALHOST), || {});
         let phase = wait_finished(&t, Duration::from_secs(2));
         assert!(matches!(&phase, Phase::Failed(m) if m.contains(&port.to_string())), "{phase:?}");
     }

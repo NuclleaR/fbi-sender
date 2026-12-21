@@ -1,8 +1,9 @@
-use crate::config::{self, Config};
+use crate::config::{self, Config, Mode};
+use crate::job::{Choice, Job, Phase};
 use crate::rate::Rate;
 use crate::scan::{self, GameFile};
 use crate::selection::Selection;
-use crate::transfer::{Phase, Transfer};
+use crate::{ftp, transfer};
 use crate::widgets::progress_bar;
 use eframe::egui::{self, Color32, RichText, Vec2};
 use egui_extras::{Column, TableBuilder};
@@ -26,7 +27,10 @@ pub struct App {
     games: Vec<GameFile>,
     scan_error: Option<String>,
     selection: Selection,
-    transfer: Option<Transfer>,
+    transfer: Option<Job>,
+    /// Mode and SD folder of the current/last job, for its status texts.
+    job_mode: Mode,
+    job_dir: String,
     rate: Rate,
     show_settings: bool,
 }
@@ -52,8 +56,10 @@ impl App {
         let cfg_path = config::default_path();
         let cfg = config::load(&cfg_path);
         let mut app = App {
-            port_text: cfg.port.to_string(),
+            port_text: String::new(),
             http_port_text: cfg.http_port.to_string(),
+            job_mode: cfg.mode,
+            job_dir: String::new(),
             cfg,
             cfg_path,
             games: Vec::new(),
@@ -63,6 +69,7 @@ impl App {
             rate: Rate::default(),
             show_settings: false,
         };
+        app.port_text = app.port().to_string();
         app.rescan();
         app
     }
@@ -71,12 +78,55 @@ impl App {
         let _ = config::save(&self.cfg_path, &self.cfg);
     }
 
+    fn port(&self) -> u16 {
+        match self.cfg.mode {
+            Mode::Fbi => self.cfg.port,
+            Mode::Ds => self.cfg.ds_port,
+        }
+    }
+
+    fn set_port(&mut self, p: u16) {
+        match self.cfg.mode {
+            Mode::Fbi => self.cfg.port = p,
+            Mode::Ds => self.cfg.ds_port = p,
+        }
+    }
+
+    fn folder(&self) -> Option<&PathBuf> {
+        match self.cfg.mode {
+            Mode::Fbi => self.cfg.folder.as_ref(),
+            Mode::Ds => self.cfg.ds_folder.as_ref(),
+        }
+    }
+
+    fn exts(&self) -> &'static [&'static str] {
+        match self.cfg.mode {
+            Mode::Fbi => &scan::EXT_3DS,
+            Mode::Ds => &scan::EXT_DS,
+        }
+    }
+
+    fn ext_list(&self) -> String {
+        self.exts().iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" / ")
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        if self.cfg.mode == mode {
+            return;
+        }
+        self.cfg.mode = mode;
+        self.port_text = self.port().to_string();
+        self.transfer = None;
+        self.save_config();
+        self.rescan();
+    }
+
     fn rescan(&mut self) {
         self.selection.clear();
         self.games.clear();
         self.scan_error = None;
-        if let Some(dir) = &self.cfg.folder {
-            match scan::list_games(dir) {
+        if let Some(dir) = self.folder() {
+            match scan::list_games(dir, self.exts()) {
                 Ok(g) => self.games = g,
                 Err(e) => self.scan_error = Some(format!("{}: {e}", dir.display())),
             }
@@ -89,7 +139,7 @@ impl App {
 
     fn target(&self) -> Option<SocketAddr> {
         let ip: Ipv4Addr = self.cfg.ip.trim().parse().ok()?;
-        Some(SocketAddr::from((ip, self.cfg.port)))
+        Some(SocketAddr::from((ip, self.port())))
     }
 
     fn send(&mut self, ctx: &egui::Context) {
@@ -99,19 +149,26 @@ impl App {
             return;
         }
         let ctx = ctx.clone();
+        let repaint = move || ctx.request_repaint();
         self.rate = Rate::default();
-        self.transfer = Some(Transfer::start(target, self.cfg.http_port, files, None, move || {
-            ctx.request_repaint()
-        }));
+        self.job_mode = self.cfg.mode;
+        self.job_dir = self.cfg.ds_remote_dir.clone();
+        self.transfer = Some(match self.cfg.mode {
+            Mode::Fbi => transfer::start(target, self.cfg.http_port, files, None, repaint),
+            Mode::Ds => ftp::start(target, &self.cfg.ds_remote_dir, files, repaint),
+        });
     }
 
     fn pick_folder(&mut self) {
         let mut dialog = rfd::FileDialog::new();
-        if let Some(dir) = &self.cfg.folder {
+        if let Some(dir) = self.folder() {
             dialog = dialog.set_directory(dir);
         }
         if let Some(dir) = dialog.pick_folder() {
-            self.cfg.folder = Some(dir);
+            match self.cfg.mode {
+                Mode::Fbi => self.cfg.folder = Some(dir),
+                Mode::Ds => self.cfg.ds_folder = Some(dir),
+            }
             self.save_config();
             self.rescan();
         }
@@ -121,6 +178,13 @@ impl App {
         let busy = self.busy();
         ui.horizontal(|ui| {
             ui.add_enabled_ui(!busy, |ui| {
+                let mut mode = self.cfg.mode;
+                ui.selectable_value(&mut mode, Mode::Fbi, "3DS (FBI)")
+                    .on_hover_text("Install .cia / .tik / .cetk / .3dsx with FBI Remote Install");
+                ui.selectable_value(&mut mode, Mode::Ds, "DS (FTP)")
+                    .on_hover_text("Upload .nds / .dsi to the SD card through ftpd");
+                self.set_mode(mode);
+                ui.separator();
                 ui.label(RichText::new("3DS IP").strong());
                 let ip = ui.add(
                     egui::TextEdit::singleline(&mut self.cfg.ip)
@@ -131,11 +195,11 @@ impl App {
                 let port = ui.add(egui::TextEdit::singleline(&mut self.port_text).desired_width(56.0));
                 if port.changed() {
                     if let Some(p) = parse_port(&self.port_text) {
-                        self.cfg.port = p;
+                        self.set_port(p);
                     }
                 }
                 if port.lost_focus() {
-                    self.port_text = self.cfg.port.to_string();
+                    self.port_text = self.port().to_string();
                 }
                 if ip.lost_focus() || port.lost_focus() {
                     self.save_config();
@@ -152,7 +216,7 @@ impl App {
                 if ui.button("⚙").on_hover_text("Settings").clicked() {
                     self.show_settings = !self.show_settings;
                 }
-                if let Some(dir) = &self.cfg.folder {
+                if let Some(dir) = self.folder() {
                     ui.add(egui::Label::new(RichText::new(dir.display().to_string()).weak()).truncate());
                 }
             });
@@ -164,11 +228,11 @@ impl App {
             ui.centered_and_justified(|ui| ui.colored_label(ERR, err));
             return;
         }
-        if self.cfg.folder.is_none() || self.games.is_empty() {
-            let text = if self.cfg.folder.is_none() {
-                "Choose a folder with .cia / .tik / .cetk / .3dsx files"
+        if self.folder().is_none() || self.games.is_empty() {
+            let text = if self.folder().is_none() {
+                format!("Choose a folder with {} files", self.ext_list())
             } else {
-                "No .cia / .tik / .cetk / .3dsx files in this folder"
+                format!("No {} files in this folder", self.ext_list())
             };
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() / 2.0 - 40.0);
@@ -240,8 +304,12 @@ impl App {
         }
 
         egui::ScrollArea::vertical().max_height(170.0).show(ui, |ui| {
-            for (f, &s) in t.files.iter().zip(&sent) {
+            for (i, (f, &s)) in t.files.iter().zip(&sent).enumerate() {
                 ui.add(egui::Label::new(RichText::new(&f.name).strong()).truncate());
+                if t.progress.skipped[i].load(Ordering::SeqCst) {
+                    ui.add(progress_bar(&f.name, 0.0, "Skipped — already on the SD card", Color32::GRAY));
+                    continue;
+                }
                 let text = format!(
                     "{:.0}%   {} / {}",
                     fraction(s, f.size) * 100.0,
@@ -312,7 +380,11 @@ impl App {
         let weak = Color32::GRAY;
         let Some(t) = &self.transfer else {
             return if self.cfg.ip.trim().is_empty() {
-                (weak, "Enter the IP shown in FBI → Remote Install".into())
+                let hint = match self.cfg.mode {
+                    Mode::Fbi => "Enter the IP shown in FBI → Remote Install",
+                    Mode::Ds => "Start ftpd on the 3DS, then enter its IP",
+                };
+                (weak, hint.into())
             } else if self.target().is_none() {
                 (ERR, "IP is not valid".into())
             } else if self.selection.items.is_empty() {
@@ -322,12 +394,17 @@ impl App {
             };
         };
         let started = t.progress.sent.iter().any(|s| s.load(Ordering::SeqCst) > 0);
+        let ds = self.job_mode == Mode::Ds;
         match t.phase() {
             Phase::Starting => (weak, "Starting…".into()),
+            Phase::Connecting if ds => (WARN, "Connecting to ftpd…".into()),
             Phase::Connecting => (WARN, "Connecting to the 3DS…".into()),
+            Phase::Sending if ds => (ACCENT, format!("Uploading to {}…", self.job_dir)),
             Phase::Sending if !started => (WARN, "Confirm the install on the 3DS".into()),
             Phase::Sending => (ACCENT, "Installing…".into()),
+            Phase::Asking(name) => (WARN, format!("{name} is already on the SD card")),
             Phase::Done => (OK, "Done".into()),
+            Phase::Cancelled if ds => (weak, "Cancelled — a partly uploaded file may remain on the SD card".into()),
             Phase::Cancelled => (weak, "Cancelled".into()),
             Phase::Failed(e) => (ERR, e),
         }
@@ -354,14 +431,64 @@ impl App {
                         self.save_config();
                     }
                     ui.end_row();
+                    ui.label("");
+                    ui.label(RichText::new("3DS mode: port this computer serves the files on. Default 8080.").weak().small());
+                    ui.end_row();
+
+                    ui.label("SD folder");
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut self.cfg.ds_remote_dir)
+                            .hint_text(config::DEFAULT_DS_REMOTE_DIR)
+                            .desired_width(200.0),
+                    );
+                    if r.lost_focus() {
+                        if self.cfg.ds_remote_dir.trim().is_empty() {
+                            self.cfg.ds_remote_dir = config::DEFAULT_DS_REMOTE_DIR.into();
+                        }
+                        self.save_config();
+                    }
+                    ui.end_row();
+                    ui.label("");
+                    ui.label(RichText::new("DS mode: folder on the SD card for DS games. Default /roms/nds/.").weak().small());
+                    ui.end_row();
                 });
-                ui.label(RichText::new("Port this computer serves the files on. Default 8080.").weak().small());
             });
         if !open && self.show_settings {
             self.http_port_text = self.cfg.http_port.to_string();
+            if self.cfg.ds_remote_dir.trim().is_empty() {
+                self.cfg.ds_remote_dir = config::DEFAULT_DS_REMOTE_DIR.into();
+            }
             self.save_config();
         }
         self.show_settings = open;
+    }
+
+    /// Modal question while the FTP worker waits on an existing file.
+    fn conflict_dialog(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.transfer else { return };
+        let Phase::Asking(name) = job.phase() else { return };
+        egui::Modal::new(egui::Id::unique("conflict")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.heading("File already on the SD card");
+            ui.add_space(4.0);
+            ui.label(format!("{name} is already in {}.", self.job_dir));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                for (label, choice) in [
+                    ("Overwrite", Choice::Overwrite),
+                    ("Skip", Choice::Skip),
+                    ("Overwrite all", Choice::OverwriteAll),
+                    ("Skip all", Choice::SkipAll),
+                ] {
+                    if ui.button(label).clicked() {
+                        // Hide the dialog first; the answer goes last, so the
+                        // worker's next Asking can't be overwritten by this.
+                        job.set_phase(Phase::Sending);
+                        job.answer(choice);
+                    }
+                }
+            });
+        });
     }
 }
 
@@ -381,6 +508,7 @@ impl eframe::App for App {
         if self.show_settings {
             self.settings(&ctx);
         }
+        self.conflict_dialog(&ctx);
         if self.busy() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }

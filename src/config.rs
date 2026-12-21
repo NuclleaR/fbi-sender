@@ -2,6 +2,15 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// 3DS: FBI Remote Install over HTTP. DS: upload to ftpd on the SD card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Fbi,
+    Ds,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -9,7 +18,13 @@ pub struct Config {
     pub port: u16,
     pub folder: Option<PathBuf>,
     pub http_port: u16,
+    pub mode: Mode,
+    pub ds_port: u16,
+    pub ds_folder: Option<PathBuf>,
+    pub ds_remote_dir: String,
 }
+
+pub const DEFAULT_DS_REMOTE_DIR: &str = "/roms/nds/";
 
 impl Default for Config {
     fn default() -> Self {
@@ -18,6 +33,10 @@ impl Default for Config {
             port: 5000,
             folder: None,
             http_port: 8080,
+            mode: Mode::Fbi,
+            ds_port: 5000,
+            ds_folder: None,
+            ds_remote_dir: DEFAULT_DS_REMOTE_DIR.into(),
         }
     }
 }
@@ -71,6 +90,21 @@ mod tests {
         assert_eq!(c.port, 5000);
         assert_eq!(c.http_port, 8080);
         assert_eq!(c.folder, None);
+        assert_eq!(c.mode, Mode::Fbi);
+        assert_eq!(c.ds_port, 5000);
+        assert_eq!(c.ds_folder, None);
+        assert_eq!(c.ds_remote_dir, "/roms/nds/");
+    }
+
+    #[test]
+    fn old_config_gets_ds_defaults() {
+        let path = temp_dir("cfg").join("config.json");
+        std::fs::write(&path, r#"{"ip":"1.2.3.4","port":5001,"http_port":8080}"#).unwrap();
+        let c = load(&path);
+        assert_eq!(c.port, 5001);
+        assert_eq!(c.mode, Mode::Fbi);
+        assert_eq!(c.ds_port, 5000);
+        assert_eq!(c.ds_remote_dir, "/roms/nds/");
     }
 
     #[test]
@@ -81,6 +115,10 @@ mod tests {
             port: 5001,
             folder: Some("/games/3ds".into()),
             http_port: 9000,
+            mode: Mode::Ds,
+            ds_port: 5001,
+            ds_folder: Some("/games/nds".into()),
+            ds_remote_dir: "/roms/ds/".into(),
         };
         save(&path, &c).unwrap();
         assert_eq!(load(&path), c);
