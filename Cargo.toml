@@ -1,6 +1,6 @@
 [package]
 name = "fbi-sender"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Send games to FBI Remote Install on a Nintendo 3DS"
 license = "MIT"
@@ -15,6 +15,7 @@ rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 suppaftp = { version = "13.1.0", default-features = false }
+ureq = "3.6.0"
 
 [profile.release]
 strip = true

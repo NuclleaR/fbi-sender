@@ -3,7 +3,7 @@ use crate::job::{Choice, Job, Phase};
 use crate::rate::Rate;
 use crate::scan::{self, GameFile};
 use crate::selection::Selection;
-use crate::{ftp, transfer};
+use crate::{ftp, transfer, update};
 use crate::widgets::progress_bar;
 use eframe::egui::{self, Color32, RichText, Vec2};
 use egui_extras::{Column, TableBuilder};
@@ -33,6 +33,7 @@ pub struct App {
     job_dir: String,
     rate: Rate,
     show_settings: bool,
+    updater: update::Updater,
 }
 
 /// Larger text and roomier controls than egui's compact defaults.
@@ -68,6 +69,7 @@ impl App {
             transfer: None,
             rate: Rate::default(),
             show_settings: false,
+            updater: update::Updater::new(),
         };
         app.port_text = app.port().to_string();
         app.rescan();
@@ -452,6 +454,8 @@ impl App {
                     ui.label(RichText::new("DS mode: folder on the SD card for DS games. Default /roms/nds/.").weak().small());
                     ui.end_row();
                 });
+                ui.separator();
+                self.update_row(ui);
             });
         if !open && self.show_settings {
             self.http_port_text = self.cfg.http_port.to_string();
@@ -461,6 +465,66 @@ impl App {
             self.save_config();
         }
         self.show_settings = open;
+    }
+
+    /// Settings row: current version and the Update button for its current state.
+    fn update_row(&mut self, ui: &mut egui::Ui) {
+        let repaint = {
+            let ctx = ui.ctx().clone();
+            move || ctx.request_repaint()
+        };
+        ui.horizontal(|ui| {
+            ui.label(format!("Version {}", update::CURRENT));
+            match self.updater.state() {
+                update::State::Idle => {
+                    if ui.button("Check for updates").clicked() {
+                        self.updater.check(repaint);
+                    }
+                }
+                update::State::Checking => {
+                    ui.spinner();
+                    ui.label("Checking…");
+                }
+                update::State::UpToDate => {
+                    ui.colored_label(OK, "Up to date");
+                    if ui.small_button("Check again").clicked() {
+                        self.updater.check(repaint);
+                    }
+                }
+                update::State::Available { version, .. } => {
+                    let label = RichText::new(format!("Update to {version}")).strong().color(Color32::WHITE);
+                    if ui.add(egui::Button::new(label).fill(ACCENT)).clicked() {
+                        self.updater.install(repaint);
+                    }
+                }
+                update::State::Downloading { version, done, total } => {
+                    ui.spinner();
+                    let size = if total > 0 {
+                        format!("{} / {}", human_size(done), human_size(total))
+                    } else {
+                        human_size(done)
+                    };
+                    ui.label(format!("Downloading {version}… {size}"));
+                }
+                update::State::Ready { version } => {
+                    ui.colored_label(OK, format!("Updated to {version}"));
+                    if ui.button("Restart").clicked() {
+                        match update::restart() {
+                            Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                            Err(e) => {
+                                ui.colored_label(ERR, e);
+                            }
+                        }
+                    }
+                }
+                update::State::Failed(e) => {
+                    ui.add(egui::Label::new(RichText::new(e).color(ERR)).wrap());
+                    if ui.small_button("Retry").clicked() {
+                        self.updater.check(repaint);
+                    }
+                }
+            }
+        });
     }
 
     /// Modal question while the FTP worker waits on an existing file.

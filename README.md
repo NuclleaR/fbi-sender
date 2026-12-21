@@ -79,6 +79,9 @@ Settings (⚙):
 
 - **HTTP port** — 3DS mode: the port this computer serves the files on (default `8080`).
 - **SD folder** — DS mode: where DS games go on the SD card (default `/roms/nds/`).
+- **Check for updates** — looks up the latest GitHub release; **Update to vX**
+  downloads it over the installed binary, then **Restart** starts the new version.
+  The folder with the binary must be writable (it is for `~/.local/bin`).
 
 The mode, 3DS IP, ports, folders and settings are saved in
 `~/.config/fbi-sender/config.json`.

@@ -8,6 +8,7 @@ mod scan;
 mod selection;
 mod server;
 mod transfer;
+mod update;
 mod urlenc;
 mod widgets;
 
